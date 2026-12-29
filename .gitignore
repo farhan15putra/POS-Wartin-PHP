@@ -1,0 +1,21 @@
+node_modules/
+dist/
+*.zip
+.env
+.env.*
+!.env.example
+/data/
+
+# Maven build output for the Spring Boot backend
+target/
+/backend-laravel/vendor/
+/backend-laravel/bootstrap/cache/*.php
+/backend-laravel/storage/
+
+# Local documentation and AI/browser artifacts
+*.md
+!/README.md
+!prompt-claude-catatan-rubrik-oop.md
+.opencode/
+.playwright-mcp/
+opencode.json

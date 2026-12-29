@@ -1,0 +1,74 @@
+const months = ['jan', 'feb', 'mar', 'apr', 'mei', 'jun', 'jul', 'agu', 'sep', 'okt', 'nov', 'des']
+
+export function dateKey(value = new Date()) {
+  if (typeof value === 'string') {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value
+    const match = value.trim().match(/^(\d{1,2})\s+(\S+)\s+(\d{4})$/)
+    const month = match && months.indexOf(match[2].toLowerCase())
+    return match && month >= 0 ? `${match[3]}-${String(month + 1).padStart(2, '0')}-${match[1].padStart(2, '0')}` : ''
+  }
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(value)
+  return ['year', 'month', 'day'].map((type) => parts.find((p) => p.type === type).value).join('-')
+}
+
+export function promoStatus(promo) {
+  return promo?.active ? 'Aktif' : 'Nonaktif'
+}
+
+export const isPromoActive = (promo) => Boolean(promo?.active)
+export const basePrice = (item) => Math.round(Number(item.price) * (1 - Math.min(100, Math.max(0, Number(item.promoPercent ?? item.promo) || 0)) / 100))
+export const lineUnit = (line) => basePrice(line) + (Number(line.extra) || 0)
+export const lineTotal = (line) => lineUnit(line) * line.qty
+
+// Per item, potongan terbesar menang. Add-on tidak mendapat diskon persen.
+export function orderTotals(lines, promo, now = new Date()) {
+  const subtotal = lines.reduce((sum, line) => sum + (Number(line.price) + (Number(line.extra) || 0)) * line.qty, 0)
+  const menuTotal = lines.reduce((sum, line) => sum + lineTotal(line), 0)
+  const menuDiscount = subtotal - menuTotal
+  if (!isPromoActive(promo, now) || menuTotal < (Number(promo.min) || 0)) return { subtotal, menuTotal, menuDiscount, promoDiscount: 0, total: menuTotal, discount: menuDiscount }
+  const scope = String(promo.scope || '').toLowerCase()
+  const eligible = lines.filter((line) => scope === 'semua menu' || line.name.toLowerCase() === scope || line.category?.toLowerCase() === scope)
+  let promoDiscount
+  if (promo.type === 'amount') {
+    const gross = eligible.reduce((sum, line) => sum + (Number(line.price) + (Number(line.extra) || 0)) * line.qty, 0)
+    const net = eligible.reduce((sum, line) => sum + lineTotal(line), 0)
+    promoDiscount = Math.max(0, Math.min(Number(promo.value) || 0, gross) - (gross - net))
+  } else {
+    const rate = Math.min(100, Math.max(0, Number(promo.value) || 0))
+    promoDiscount = eligible.reduce((sum, line) => sum + Math.max(0, Math.round(Number(line.price) * rate / 100) - (Number(line.price) - basePrice(line))) * line.qty, 0)
+  }
+  const total = Math.max(0, menuTotal - promoDiscount)
+  return { subtotal, menuTotal, menuDiscount, promoDiscount, total, discount: subtotal - total }
+}
+
+export function nextTransactionNumber(rows) {
+  return rows.reduce((max, row) => {
+    const match = String(row.id || '').match(/^TRX-(\d+)(?:-|$)/)
+    return match ? Math.max(max, Number(match[1])) : max
+  }, 0) + 1
+}
+
+export function localTransactionCode(rows) {
+  const bytes = crypto.getRandomValues(new Uint8Array(16))
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+  const uuid = `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+  return `#TRX-${String(nextTransactionNumber(rows)).padStart(4, '0')}-${uuid}`
+}
+
+export function productAvailable(product, ingredients) {
+  if (!product || product.available === false || (product.stock ?? 1) <= 0) return false
+  // ponytail: baru relasi teh yang terkonfirmasi; isi ingredientCodes dari resep saat resep lengkap tersedia.
+  const codes = product.ingredientCodes ?? (['MNM-001', 'MNM-002'].includes(product.sku) ? ['BHK-019'] : [])
+  return codes.every((code) => ingredients.some((item) => item.code === code && Number(item.stock) > 0))
+}
+
+export function receiptSummary(row) {
+  return {
+    code: `#${row.id}`, date: row.date, time: row.time, orderLabel: row.customer,
+    cashier: row.cashier, items: [], subtotal: row.total, discount: 0, total: row.total,
+    method: row.method, methodLabel: row.method, cash: 0, change: 0,
+    summaryOnly: true, status: row.status,
+  }
+}
